@@ -6,9 +6,9 @@ import BestPracticeDiagram from '@site/src/components/BestPracticeDiagram';
 
 ## 前言
 
-沿用健康的[单节点服务](./standalone.md)，最好已经配置[原地更新策略](./inplace-update.md)。每个 `inference` 实例仍使用 DeepSeek V4.1 Flash、4 张 GPU、TP4、HTTP 8999。
+沿用健康的[单节点服务](./standalone.md)。如需演练原地灰度更新，先配置[原地更新策略](./inplace-update.md)。每个 `inference` 实例仍使用 DeepSeek V4.1 Flash、4 张 GPU、TP4、HTTP 8999。
 
-本章处理的是新镜像发布。团队不希望所有实例同时切换：先更新一个实例，与旧版本对比，通过后再扩大范围。滚动更新的 `partition` 提供这个范围；流量隔离是另一件事，需要在 partition 之外单独配置。
+为避免所有实例同时切换到新镜像，先更新一个实例，与旧版本对比，通过后再扩大范围。滚动更新的 `partition` 控制更新范围，流量隔离则需要单独配置。
 
 预留合计 12 张 GPU（比单实例增加 8 张）、CPU 与节点内存，模型 PVC 支持三个 Pod 同时只读挂载。使用测试命名空间、`kubectl` 和 `jq`。
 
@@ -46,7 +46,7 @@ rolloutStrategy:
     maxUnavailable: 1
 ```
 
-先保存健康的三实例配置，保证灰度前状态可以恢复。然后把新镜像和 `partition: 2` 同时提交。将下方镜像替换为与同一模型兼容、已经验证的不可变 GPU 版 SGLang 镜像；本次只做镜像灰度：
+先保存健康的三实例配置，保证灰度前状态可以恢复。然后把新镜像和 `partition: 2` 同时提交。将命令中的镜像替换为与同一模型兼容、已经验证的不可变 GPU 版 SGLang 镜像；本次只做镜像灰度：
 
 ```bash
 kubectl get rbg single-engine -o json > single-before-canary.json
@@ -70,13 +70,13 @@ kubectl get roleinstance -l rbg.workloads.x-k8s.io/group-name=single-engine -o y
 
 ## 验证与扩大范围
 
-先比较 revision、镜像和就绪状态：实例 0、1 保留旧镜像，2 使用新镜像。然后直接转发灰度 Pod，保持终端运行：
+先比较 revision、镜像和就绪状态，确认实例 0、1 保留旧镜像，实例 2 使用新镜像。然后直接转发灰度 Pod，并保持终端运行：
 
 ```bash
 kubectl port-forward pod/single-engine-inference-2 19002:8999
 ```
 
-另一个终端测试：
+在另一个终端检查灰度实例的健康状态并发送推理请求：
 
 ```bash
 curl -fsS http://127.0.0.1:19002/health
@@ -85,7 +85,7 @@ curl -fsS http://127.0.0.1:19002/v1/chat/completions \
   -d '{"model":"deepseek-v4.1-flash","messages":[{"role":"user","content":"请用一句话介绍 Kubernetes。"}],"max_tokens":256,"temperature":0}'
 ```
 
-再另选本地端口直接转发实例 0，发送同一请求作对比，检查回答、错误、首 token 延迟和输出 token 间隔。需要注意，普通 Service 会访问任意就绪副本，包括灰度实例，它不隔离生产流量，也不设置百分比。本次仅使用测试流量；生产灰度需提前配置独立流量选择。
+再另选本地端口直接转发实例 0，发送同一请求作对比，检查回答、错误、首 token 延迟和输出 token 间隔。普通 Service 可能把流量路由到任意就绪副本，包括灰度实例，不隔离生产流量，也不设置百分比。本次仅使用测试流量；生产灰度需提前配置独立流量选择。
 
 通过验收后逐步扩大范围：
 
@@ -93,8 +93,8 @@ curl -fsS http://127.0.0.1:19002/v1/chat/completions \
 kubectl patch rbg single-engine --type=json -p='[{"op":"test",path:"/spec/roles/0/name",value":"inference"},{"op":"replace","path":"/spec/roles/0/rolloutStrategy/rollingUpdate/partition","value":1}]'
 ```
 
-确认实例 1 的新镜像和请求正常后，再把 partition 改为零更新实例 0。任何一步失败，都保留当前分区，转到[暂停与回滚](./rollback.md)。
+确认实例 1 的新镜像和请求正常后，再把 `partition` 改为 0，更新实例 0。任何一步失败，都保留当前分区，转到[暂停与回滚](./rollback.md)。
 
 收尾时，先停止测试负载、排空其他实例，再缩回一个健康实例。若保留三个实例，将接受的镜像、副本数和策略写回 `single-engine.yaml`。保留 `single-before-canary.json`，供下一章回滚使用。
 
-延伸阅读：[滚动更新实践](https://github.com/sgl-project/rbg/blob/main/doc/best-practice/zh/03-configuring-rolling-updates.md)、[更新策略](/zh-CN/docs/features/update-strategy)、[发布暂停与回滚](./rollback.md)。
+更多信息见[滚动更新实践](https://github.com/sgl-project/rbg/blob/main/doc/best-practice/zh/03-configuring-rolling-updates.md)、[更新策略](/zh-CN/docs/features/update-strategy)、[发布暂停与回滚](./rollback.md)。
