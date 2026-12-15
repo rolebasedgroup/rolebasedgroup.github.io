@@ -1,5 +1,5 @@
 ---
-title: "In-Place Updates and Scheduling"
+title: "In-place updates and scheduling"
 ---
 
 import BestPracticeDiagram from '@site/src/components/BestPracticeDiagram';
@@ -8,11 +8,11 @@ import BestPracticeDiagram from '@site/src/components/BestPracticeDiagram';
 
 Continue from [single-node deployment](./standalone.md): `single-engine`, role `inference`, one four-GPU TP4 Pod, DeepSeek V4.1 Flash, and HTTP 8999. This chapter changes only the engine image; the command, arguments, model PVC, volumes, probes, and resource requests stay the same. Use a test namespace and a second GPU SGLang image already checked against the same model and hardware.
 
-The reason to configure an in-place update is to keep using artifacts already stored on the node. If the Pod is replaced and rescheduled elsewhere, weights on a host path, page cache, and compiled artifacts may no longer be reachable, and the engine must prepare them again. In-place update keeps the Pod on its node and restarts the container instead of replacing the whole Pod.
+An in-place update lets the engine reuse artifacts stored on the node. If RBG replaces the Pod and reschedules it elsewhere, weights on a host path, page cache, and compiled artifacts can become unreachable, and the engine must prepare them again. In-place update keeps the Pod on its node and restarts the container instead of replacing the whole Pod.
 
-This does not make image pulls disappear. Kubernetes still pulls the new image according to the image reference and pull policy; if the node does not have it, the download still happens. Use [pre-deployment warmup](./warmup.md) when image download time itself is the problem. The other trade-off is service continuity: in-place means the same Pod restarts its container; it does not mean the engine process or GPU-resident cache survives.
+Kubernetes still pulls the new image according to the image reference and pull policy. If the node doesn't have the image, Kubernetes downloads it. Use [pre-deployment warmup](./warmup.md) to reduce image download time. In-place updates also affect service continuity: the same Pod restarts its container, and neither the engine process nor the GPU-resident cache is guaranteed to survive.
 
-With one replica and zero surge, there is no serving redundancy. A container restart interrupts service even when the Pod UID is retained. If uninterrupted traffic is required, first add a healthy second replica (eight GPUs total and a PVC supporting concurrent mounts) and confirm one replica can carry the load.
+With one replica and zero surge, there is no serving redundancy. A container restart interrupts service even when the Pod UID is retained. To maintain traffic during the update, first add a healthy second replica (eight GPUs total and a PVC supporting concurrent mounts) and confirm that one replica can carry the load.
 
 Apply this strategy to the existing role, retaining its complete pattern and template:
 
@@ -32,7 +32,7 @@ rolloutStrategy:
       gracePeriodSeconds: 30
 ```
 
-Save the old image before changing anything. Then apply only the role-level strategy settings, so rollout behavior is in place before the image revision is submitted. These JSON Patch operations assume the preceding chapter's single role; `test` rejects a different role:
+Save the old image before changing anything. Then apply only the role-level strategy settings so that rollout behavior is in place before you submit the image revision. These JSON Patch operations assume the preceding chapter's single role; `test` rejects a different role:
 
 ```bash
 export BASE_IMAGE="$(kubectl get rbg single-engine -o jsonpath='{.spec.roles[0].standalonePattern.template.spec.containers[0].image}')"
@@ -69,7 +69,7 @@ Before an in-place update, the controller uses a Readiness Gate to stop normal r
 | `Pod` granularity | Stable members return to their own historical nodes, useful for per-member shards |
 | `Component` granularity | Interchangeable members use a component's historical node set |
 
-Placement settings improve the chance of reuse; they do not create it. Weights, page cache, and persisted compilation files help only if they still exist at matching paths and with compatible versions. Process-local KV Cache, GPU-resident cache, and GPU contexts are not guaranteed to survive a container restart, and shared-cache reuse requires engine support.
+Placement settings improve the chance of reuse; they do not create it. Weights, page cache, and persisted compilation files help only if they still exist at matching paths and with compatible versions. Process-local KV cache, GPU-resident cache, and GPU contexts are not guaranteed to survive a container restart, and shared-cache reuse requires engine support.
 
 ## Change the image and observe the restart
 
@@ -85,7 +85,7 @@ kubectl patch rbg single-engine --type=json -p="$(jq -nc --arg image "$NEW_IMAGE
 kubectl get pods -l rbg.workloads.x-k8s.io/group-name=single-engine -w
 ```
 
-Observe both the new image and a completed container restart before stopping the watch. A Ready condition printed immediately after submission may still describe the old container, so use the checks below rather than stopping at the first green status:
+Observe both the new image and a completed container restart before stopping the watch. A Ready condition printed immediately after submission can still describe the old container, so use the following checks instead of stopping at the first green status:
 
 ```bash
 kubectl wait --for=condition=Ready pod/single-engine-inference-0 --timeout=30m
@@ -95,7 +95,7 @@ kubectl get roleinstance single-engine-inference-0 -o yaml
 kubectl logs single-engine-inference-0 -c engine --tail=200
 ```
 
-For a supported image-only update, the expected result is an unchanged Pod UID and node, with a new container image ID and a restart count increase. Restart port-forward if needed and repeat [the 8999 health and chat requests](./standalone.md). Check errors, answer quality, model startup time, and Time To First Token (TTFT). UID retention by itself proves neither readiness nor cache reuse.
+For a supported image-only update, the expected result is an unchanged Pod UID and node, with a new container image ID and a restart count increase. Restart port-forward if needed and repeat [the 8999 health and chat requests](./standalone.md). Check errors, answer quality, model startup time, and time to first token (TTFT). UID retention by itself proves neither readiness nor cache reuse.
 
 ## Revert a failed image update
 
@@ -108,6 +108,6 @@ kubectl patch rbg single-engine --type=json -p="$(jq -nc --arg image "$BASE_IMAG
 ]')"
 ```
 
-Confirm the old image actually restarts and becomes Ready, then repeat the same requests. If rollback is blocked, use [pause and rollback](./rollback.md). Once the update is accepted, write the image and strategy back into `single-engine.yaml`, or a later apply may revert the exercise. The next chapters reuse this healthy workload without changing its model or four-GPU topology.
+Confirm that the old image restarts and becomes Ready, then repeat the same requests. If rollback is blocked, use [pause and rollback](./rollback.md). Once the update is accepted, write the image and strategy back into `single-engine.yaml`, or a later apply may revert the exercise. The next chapters reuse this healthy workload without changing its model or four-GPU topology.
 
-References: [in-place update and scheduling practice](https://github.com/sgl-project/rbg/blob/main/doc/best-practice/en/04-configuring-inplace-update-and-scheduling-policies.md), [update strategies](/docs/features/update-strategy).
+For more information, see [in-place update and scheduling practice](https://github.com/sgl-project/rbg/blob/main/doc/best-practice/en/04-configuring-inplace-update-and-scheduling-policies.md) and [update strategies](/docs/features/update-strategy).

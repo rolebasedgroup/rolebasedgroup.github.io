@@ -1,16 +1,16 @@
 ---
-title: "Coordinated Scaling and Updates"
+title: "Coordinated scaling and updates"
 ---
 
 ## Introduction
 
 Start from a healthy [PD disaggregation](./pd-discovery.md) deployment: Prefill and Decode each have one four-GPU TP4 Pod, and the Router serves clients on port 8000. Keep the shared `pd-engine` RoleTemplate, model paths, RDMA configuration, and ports unchanged. This exercise scales both engine roles from one to two instances and leaves the Router at one.
 
-The problem this chapter addresses is timing. If Prefill scales out quickly while Decode cannot obtain resources, the new Prefill capacity cannot process requests end to end; it merely holds GPUs while waiting for its partner role. A `CoordinatedPolicy` bounds how far the roles can drift from each other during creation, scale-out, and updates.
+Scaling roles independently can strand capacity. If Prefill scales out quickly while Decode can't obtain resources, the added Prefill capacity can't process requests end to end and holds GPUs while it waits for the partner role. A `CoordinatedPolicy` bounds how far the roles can drift from each other during creation, scale-out, and updates.
 
 Prepare the cluster for both sides of the operation: 16 GPUs in total (eight more than the base deployment), two additional RDMA allocations, sufficient CPU and node memory, and storage that supports four simultaneous read-only mounts. Use a test namespace with `kubectl` and `jq`, and disable competing autoscaling or GitOps writes during the exercise. Before changing replicas, record one successful request through the preceding chapter's port-forward so you have a known-good baseline.
 
-The policy below uses `50%` to accommodate one instance out of a target of two. It is an exercise value, not a production recommendation.
+The policy uses `50%` to accommodate one instance out of a target of two. It is an exercise value, not a production recommendation.
 
 ## Policy binding and configuration
 
@@ -44,7 +44,7 @@ spec:
 
 The percentages become concrete with two target instances per role. One ready instance is 50% progress; two are 100%. `OrderReady` tells RBG to wait for the current batch to become ready before allowing more instances. Because instance counts are discrete, observe the actual batches RBG creates rather than expecting the ratio to be exact at every moment.
 
-Before production use, also inspect `partition`, `paused`, and each role's rollout settings. Policy-level availability and partition constraints change the constraints a role ultimately follows. See [coordinated policies](/docs/features/coordinated-policy).
+Before production use, also inspect `partition`, `paused`, and each role's rollout settings. Policy-level availability and partition constraints change the constraints that a role ultimately follows. For more information, see [coordinated policies](/docs/features/coordinated-policy).
 
 ## Apply the policy, then change both targets
 
@@ -70,15 +70,15 @@ kubectl get configmap pd-inference -o yaml
 kubectl get pods -l rbg.workloads.x-k8s.io/group-name=pd-inference -o wide
 ```
 
-When the rollout finishes, confirm that:
+Confirm the following rollout results:
 
-1. Four engine Pods each request four GPUs, with unchanged TP4 arguments.
-2. The discovery file contains all four addresses.
-3. The Router is still ready.
+- Four engine Pods each request four GPUs, with unchanged TP4 arguments.
+- The discovery file contains all four addresses.
+- The Router is still ready.
 
-If progress stops, resist the first instinct to loosen the policy. Inspect child desired counts, Pending or NotReady Pods, GPU and RDMA allocations, probes, and events first. The policy may be exposing a real resource or readiness problem.
+If progress stops, inspect child desired counts, Pending or NotReady Pods, GPU and RDMA allocations, probes, and events before loosening the policy. The policy can expose a real resource or readiness problem.
 
-The base Router uses fixed role DNS endpoints. Scaling the RBG does not make that Router automatically register every DNS answer. Read `/etc/rbg/config.yaml` in the Router Pod, then use your Router version's tested backend configuration, registration, or reload procedure to include each ready instance. Check the Router's backend list and per-instance request logs before calling the added capacity usable. If discovery refresh has not been implemented, keep this exercise to scheduling and readiness verification and scale back; do not claim a traffic-capacity increase.
+The base Router uses fixed role DNS endpoints. Scaling the RBG does not make that Router automatically register every DNS answer. Read `/etc/rbg/config.yaml` in the Router Pod, then use your Router version's tested backend configuration, registration, or reload procedure to include each ready instance. Check the Router's backend list and per-instance request logs before calling the added capacity usable. If your Router doesn't refresh discovery data, limit this exercise to scheduling and readiness verification and scale back. Don't claim a traffic-capacity increase.
 
 ## Optional: group scheduling
 
@@ -120,6 +120,6 @@ kubectl patch rbg pd-inference --type=json -p='[
 kubectl get pods -l rbg.workloads.x-k8s.io/group-name=pd-inference -w
 ```
 
-Wait for the added Pods to exit and their GPUs to be released, restore the Router's base backend configuration, and repeat the request. This matters because scaling coordination constrains scale-out and updates, not scale-in. In the preceding Mooncake setup, a Decode restart can require a Prefill restart; use the tested cross-role recovery procedure rather than assuming the policy performs it. If you decide to retain the new target, write it back to the source manifest, or a later apply may overwrite the experiment.
+Wait for the added Pods to exit and for Kubernetes to release their GPUs. Restore the Router's base backend configuration, and repeat the request. Scaling coordination constrains scale-out and updates, not scale-in. In the preceding Mooncake setup, a Decode restart can require a Prefill restart. Use the tested cross-role recovery procedure instead of assuming that the policy performs it. If you retain the new target, write it back to the source manifest so that a subsequent apply doesn't overwrite the experiment.
 
-References: [coordination practice](https://github.com/sgl-project/rbg/blob/main/doc/best-practice/en/07-configuring-coordinated-policy.md), [rolling updates](https://github.com/sgl-project/rbg/blob/main/doc/best-practice/en/03-configuring-rolling-updates.md), [Gang scheduling](/docs/features/gang-scheduling).
+For more information, see [coordination practice](https://github.com/sgl-project/rbg/blob/main/doc/best-practice/en/07-configuring-coordinated-policy.md), [rolling updates](https://github.com/sgl-project/rbg/blob/main/doc/best-practice/en/03-configuring-rolling-updates.md), and [Gang scheduling](/docs/features/gang-scheduling).

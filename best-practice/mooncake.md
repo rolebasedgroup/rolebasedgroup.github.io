@@ -1,14 +1,14 @@
 ---
-title: "Mooncake Shared KV Cache"
+title: "Mooncake shared KV cache"
 ---
 
 import BestPracticeDiagram from '@site/src/components/BestPracticeDiagram';
 
 ## Introduction
 
-Many requests repeat the same system prompt or process the same long document. Each instance normally recomputes those prefixes, even though another instance already produced the same KV Cache (Key/Value cache). Shared cache moves that result into a service other instances can read.
+Many requests repeat the same system prompt or process the same long document. Each instance normally recomputes those prefixes, even though another instance already produced the same KV cache (key-value cache). Shared cache moves that result into a service other instances can read.
 
-Mooncake Store provides such a distributed storage pool: Master manages metadata, and Store instances contribute memory. RBG organizes them as roles, with dependencies and replica counts. This chapter uses Mooncake Store as the external storage backend for SGLang HiCache (Hierarchical Cache), not the PD Transfer Engine configuration.
+Mooncake Store provides such a distributed storage pool: Master manages metadata, and Store instances contribute memory. RBG organizes them as roles, with dependencies and replica counts. This chapter uses Mooncake Store as the external storage backend for SGLang HiCache (hierarchical cache), not the PD Transfer Engine configuration.
 
 Cache services need no GPUs; engines still need model-appropriate devices. Before deploying, verify that the selected SGLang image contains compatible Mooncake binaries and Python modules.
 
@@ -16,9 +16,9 @@ Cache services need no GPUs; engines still need model-appropriate devices. Befor
 
 <BestPracticeDiagram kind="mooncake" />
 
-Figure: dotted arrows show registration and metadata operations; solid bidirectional arrows show cache data reads and writes. Master locates objects; cache data is exchanged with the Store pool. Each Store contributes a 10 GB segment in this example, giving about 30 GB raw capacity. Usable capacity and cross-instance hits depend on backend policies and engine compatibility.
+Figure: dotted arrows show registration and metadata operations; solid bidirectional arrows show cache data reads and writes. Master locates objects, and engines exchange cache data with the Store pool. Each Store contributes a 10 GB segment in this example, giving about 30 GB raw capacity. Usable capacity and cross-instance hits depend on backend policies and engine compatibility.
 
-This complete RBG example adapts the upstream configuration to use TCP with HTTP metadata consistently, which makes initial connectivity checks easier to reason about. A 10 GB segment with 16 GiB memory per Store is illustrative; allow for process, buffer, and protocol overhead beyond the segment itself:
+This complete RBG example adapts the upstream configuration to use TCP with HTTP metadata consistently. A 10 GB segment with 16 GiB memory per Store is illustrative; allow for process, buffer, and protocol overhead beyond the segment itself:
 
 ```yaml
 apiVersion: workloads.x-k8s.io/v1alpha2
@@ -123,11 +123,13 @@ env:
   - {name: MOONCAKE_PROTOCOL, value: tcp}
 ```
 
-The commonest configuration mistakes are mismatches. Master RPC and metadata settings must be identical on Stores and engines. HTTP metadata and `P2PHANDSHAKE` are different exchange modes; do not mix them casually. Model revision, tokenizer, cache layout, and key conventions must also be compatible. Tenant isolation and data access policies belong to backend and application design, not to RBG.
+Configuration mistakes often involve mismatches. Master RPC and metadata settings must be identical on Stores and engines. HTTP metadata and `P2PHANDSHAKE` are different exchange modes; don't mix them. Model revision, tokenizer, cache layout, and key conventions must also be compatible. Tenant isolation and data access policies belong to backend and application design, not to RBG.
 
 RDMA (Remote Direct Memory Access) requires suitable NICs, device plugins, names, and resource requests on both Stores and engines. Grant only required memory-lock permissions; do not default to privileged containers.
 
 ## Validate reuse across instances
+
+Apply the Mooncake service manifest and inspect its Pods and logs:
 
 ```bash
 kubectl apply -f mooncake-service.yaml
@@ -136,7 +138,7 @@ kubectl logs mooncake-service-mooncake-master-0 -c mooncake --tail=100
 kubectl logs mooncake-service-mooncake-store-0 -c mooncake --tail=100
 ```
 
-Match the Master's registered nodes and reported capacity against the Stores that actually succeeded. Three 10 GB segments provide about 30 GB raw capacity; replication, reservation, and metadata reduce the capacity usable for objects.
+Match the Master's registered nodes and reported capacity against the Stores that registered successfully. Three 10 GB segments provide about 30 GB raw capacity; replication, reservation, and metadata reduce the capacity usable for objects.
 
 Name the engine RBG `cache-engine`, then forward each instance in a separate terminal:
 
@@ -148,8 +150,8 @@ kubectl port-forward pod/cache-engine-inference-0 8001:8000
 kubectl port-forward pod/cache-engine-inference-1 8002:8000
 ```
 
-Send a fixed long prefix to instance 0, wait for external writes, then send the identical token prefix to instance 1, which has not yet processed it. Record engine logs, external-cache hit metrics, and first-token latency, and compare them with an external-cache-disabled baseline.
+Send a fixed long prefix to instance 0 and wait for external writes. Then send the identical token prefix to instance 1, which hasn't processed the prefix. Record engine logs, external-cache hit metrics, and first-token latency, and compare them with an external-cache-disabled baseline.
 
-Be careful about what the numbers prove. Nonzero Master `Storage` or `Keys` indicates writes, not reuse by instance 1; keys not doubling is also insufficient evidence. Reuse depends on the engine's write, eviction, and prefetch policies. Finally, assume memory contents can disappear: a Store restart or scale-down can lose them, and in-place updates restart engine processes. Test fallback behavior and acceptable latency separately.
+Nonzero Master `Storage` or `Keys` indicates writes, not reuse by instance 1. Keys that don't double also provide insufficient evidence. Reuse depends on the engine's write, eviction, and prefetch policies. Treat memory contents as volatile: a Store restart or scale-down can lose them, and in-place updates restart engine processes. Test fallback behavior and acceptable latency separately.
 
-References: [Mooncake Store practice](https://github.com/sgl-project/rbg/blob/main/doc/best-practice/en/10-deploy-mooncake-store-with-rbg.md), [ecosystem integration](/docs/features/ecosystem-integration), [single-instance deployment](./standalone.md).
+For more information, see [Mooncake Store practice](https://github.com/sgl-project/rbg/blob/main/doc/best-practice/en/10-deploy-mooncake-store-with-rbg.md), [ecosystem integration](/docs/features/ecosystem-integration), and [single-instance deployment](./standalone.md).
