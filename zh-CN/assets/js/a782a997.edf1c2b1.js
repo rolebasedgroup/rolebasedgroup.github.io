@@ -1,0 +1,1 @@
+"use strict";(self.webpackChunkrbg_website=self.webpackChunkrbg_website||[]).push([[4946],{8839:e=>{e.exports=JSON.parse('{"name":"docusaurus-plugin-content-docs","id":"best-practice"}')}}]);
