@@ -1,23 +1,23 @@
 ---
-title: "PD Disaggregated Deployment"
+title: "PD disaggregated deployment"
 ---
 
 import BestPracticeDiagram from '@site/src/components/BestPracticeDiagram';
 
 ## Introduction
 
-The single-role example treats one engine as one instance. That is convenient for a first deployment, but long prompts and long generations place different pressure on the engine. Prefill processes the input and prepares the KV Cache (Key/Value cache); Decode uses that cache to generate output tokens. PD (Prefill/Decode) disaggregation splits those responsibilities into separate roles so each can be scaled and resourced independently.
+The single-role example treats one engine as one instance. Long prompts and long generations place different demands on the engine. Prefill processes the input and prepares the KV cache (key-value cache); Decode uses that cache to generate output tokens. PD (Prefill-Decode) disaggregation splits those responsibilities into separate roles so that you can scale each role and configure its resources independently.
 
-The result is no longer a single engine talking to clients directly. A Router receives client requests, forwards the prefill part to Prefill, and then routes generation to Decode. Prefill and Decode also transfer KV Cache between them over Mooncake using RDMA (Remote Direct Memory Access). This chapter therefore describes not only "what each role runs", but also "how the components find each other and in what order they start".
+A Router receives client requests, forwards the prefill part to Prefill, and then routes generation to Decode. Prefill and Decode also transfer KV cache between them over Mooncake using RDMA (Remote Direct Memory Access). The deployment defines both what each role runs and how the components discover each other and start.
 
-The example serves DeepSeek V4.1 Flash with:
+The example serves DeepSeek V4.1 Flash with the following configuration:
 
 - Prefill: one instance, one Pod, four GPUs, TP4;
 - Decode: one instance, one Pod, four GPUs, TP4;
 - Router: one CPU-only Pod;
 - 8 GPUs in total, because the engines form two independent TP4 groups.
 
-Both engines listen on HTTP port 8999. Prefill additionally exposes bootstrap port 8998 for KV Cache transfer initialization, while the Router listens for clients on port 8000.
+Both engines listen on HTTP port 8999. Prefill additionally exposes bootstrap port 8998 for KV cache transfer initialization, while the Router listens for clients on port 8000.
 
 ## Prerequisites
 
@@ -25,14 +25,14 @@ This deployment has more external dependencies than the single-role example, so 
 
 - Install the NVIDIA GPU and RDMA device plugins.
 - Create a PersistentVolumeClaim (PVC) named `model-demo-fluid` in the workload namespace. Both engines must read the same weights at `/mnt/readonly/deepseek-ai-deepseek-v4.1-flash/main` after mounting. If the engines are placed on separate nodes, the storage must support concurrent read-only access from both nodes.
-- Choose a GPU SGLang image supporting DeepSeek V4.1 Flash, PD disaggregation, Mooncake, and the flags shown below.
+- Choose a GPU SGLang image that supports DeepSeek V4.1 Flash, PD disaggregation, Mooncake, and the flags in the manifest.
 - Confirm GPU memory, CPU, node memory, and network capacity for the combined deployment.
 
-`SGLANG_GPU_IMAGE` is a placeholder. Replace both `RDMA_DEVICE_LIST` values with the comma-separated RDMA device names visible inside the engine Pods. The manifest requests `rdma/hca: "1"` for each engine; use the resource name your device plugin advertises. Finally, because `--trust-remote-code` allows model-provided code to execute, use only trusted weights and model code.
+`SGLANG_GPU_IMAGE` is a placeholder. Replace both `RDMA_DEVICE_LIST` values with the comma-separated RDMA device names visible inside the engine Pods. The manifest requests `rdma/hca: "1"` for each engine; use the resource name your device plugin advertises. Finally, because `--trust-remote-code` lets model-provided code run, use only trusted weights and model code.
 
 <BestPracticeDiagram kind="pd" />
 
-Figure: Prefill and Decode each contain one Pod with four GPUs and TP4. Solid arrows show requests through Router; the dashed arrow shows Mooncake/RDMA KV Cache transfer between the engines. The card labels match the HTTP, bootstrap, and Router ports below.
+Figure: Prefill and Decode each contain one Pod with four GPUs and TP4. Solid arrows show requests through Router; the dashed arrow shows Mooncake KV cache transfer over RDMA between the engines. The card labels match the HTTP, bootstrap, and Router ports in the manifest.
 
 The complete manifest uses `pd-inference` as the RBG and request Service name. Replace the image, RDMA device list, and PVC name as required, then save it as `pd-inference.yaml`.
 
@@ -182,11 +182,11 @@ spec:
     - {name: http, port: 8000, targetPort: http}
 ```
 
-Two settings deserve attention before the first apply. The engines use SGLang's default bootstrap port 8998; if your image changes it, update Prefill's engine configuration, container port, `servicePorts`, and the Router's bootstrap argument together, or the components will disagree about where to initialize KV Cache transfer. Each engine also receives a 64Gi memory-backed `/dev/shm` volume and an approximately 30-minute startup-probe window. Treat both as example budgets and adjust them from measured memory use and startup time.
+Check two settings before you apply the manifest. The engines use SGLang's default bootstrap port 8998. If your image changes it, update Prefill's engine configuration, container port, `servicePorts`, and the Router's bootstrap argument together so that the components use the same KV cache initialization endpoint. Each engine also receives a 64 GiB memory-backed `/dev/shm` volume and an approximately 30-minute startup-probe window. Treat both as example budgets and adjust them from measured memory use and startup time.
 
 ## Initial creation order
 
-Router role excerpt, with the Pod template omitted:
+The following Router role excerpt omits the Pod template:
 
 ```yaml
 name: router
@@ -194,9 +194,9 @@ replicas: 1
 dependencies: [prefill, decode]
 ```
 
-The excerpt above means the Router is not created until Prefill and Decode are ready. This matters on the first deployment because a Router that starts before its backends may reject or fail health checks while the engines are still loading a model.
+This dependency prevents RBG from creating the Router until Prefill and Decode are ready. During the first deployment, a Router that starts before its backends can reject requests or fail health checks while the engines load the model.
 
-Dependencies are only an initial creation order. They will not restart an existing Router and will not refresh its backend list after scaling. Some engines reverse the registration direction and require Workers to register themselves with the Router; in that case, choose the dependency direction that matches the engine protocol, and avoid cycles.
+Dependencies only control initial creation order. They don't restart an existing Router or refresh its backend list after scaling. Some engines reverse the registration direction and require Workers to register themselves with the Router; in that case, choose the dependency direction that matches the engine protocol, and avoid cycles.
 
 ## Discovery and request entry point
 
@@ -204,17 +204,17 @@ RBG creates a `s-<rbg-name>-<role-name>` Headless Service for each role. This ex
 
 A Stateful single-Pod instance also has its own address, such as `pd-inference-prefill-0.s-pd-inference-prefill`. Add the namespace and cluster domain when accessing it from another namespace. A multi-Pod Leader address contains a component index as well, such as `pd-inference-prefill-0-0.s-pd-inference-prefill`.
 
-How the Router should discover backends depends on how its population changes:
+The Router discovery method depends on how its backend population changes:
 
 - Small fixed populations: explicitly configure member addresses as in the engine example.
 - Scaling populations: use supported dynamic discovery, registration, or topology-file reload. Multiple DNS answers alone do not guarantee continuous Router refresh.
 - Stateful native roles: read `/etc/rbg/config.yaml`; role `servicePorts` supply its ports. Consumers must reread updated files.
 
-One failure mode is worth internalizing early: Headless Services can publish addresses for members that are not ready yet. DNS resolving successfully therefore does not prove that the engine can serve or transfer KV Cache. Keep the normal client Service selecting only the Router, so clients do not bypass the component that owns request routing.
+Headless Services can publish addresses for members that aren't ready. Successful DNS resolution doesn't prove that the engine can serve or transfer KV cache. Keep the normal client Service selecting only the Router, so clients do not bypass the component that owns request routing.
 
-## Reusing configuration with RoleTemplate
+## Configuration reuse with RoleTemplate
 
-Prefill and Decode differ mainly in their launch arguments, while their image, resources, probes, and volumes are the same. Writing both Pod templates in full would make every future edit happen twice. The manifest instead defines a shared `pd-engine` RoleTemplate and lets both roles reference it through `standalonePattern.templateRef.name`. Each patch supplies the full argument list with its own `--disaggregation-mode`; Prefill additionally adds the bootstrap container port. Router uses a separate Pod template because it does not need the engine's GPU requests.
+Prefill and Decode differ mainly in their launch arguments, while their image, resources, probes, and volumes are the same. If you write both Pod templates in full, every subsequent edit happens twice. The manifest instead defines a shared `pd-engine` RoleTemplate and lets both roles reference it through `standalonePattern.templateRef.name`. Each patch supplies the full argument list with its own `--disaggregation-mode`; Prefill additionally adds the bootstrap container port. Router uses a separate Pod template because it does not need the engine's GPU requests.
 
 The patch behavior is the main source of mistakes. `template` and `templateRef` are mutually exclusive. Strategic Merge Patch merges containers by `name` and merges maps recursively, but it replaces `args` and `command` lists entirely rather than appending to them. That is why each role supplies a complete argument list. For Leader/Worker roles, RBG applies the base template, then `templateRef.patch`, then `leaderTemplatePatch` or `workerTemplatePatch`.
 
@@ -244,14 +244,14 @@ curl -fsS http://127.0.0.1:8000/v1/chat/completions \
   -d '{"model":"deepseek-v4.1-flash","messages":[{"role":"user","content":"Describe Kubernetes in one sentence."}],"max_tokens":64}'
 ```
 
-Check the deployment at three levels:
+Check the following aspects of the deployment:
 
-1. Resources: Prefill and Decode each have one Pod with four GPUs and the RDMA resource, initialize TP4, and can read the same weights.
-2. Ports: Router uses Prefill HTTP 8999 plus bootstrap 8998, Decode HTTP 8999, and client port 8000.
-3. Runtime: engine logs confirm successful Mooncake transfer. DNS resolution alone does not establish that.
+- Resources: Prefill and Decode each have one Pod with four GPUs and the RDMA resource, initialize TP4, and can read the same weights.
+- Ports: Router uses Prefill HTTP 8999 plus bootstrap 8998, Decode HTTP 8999, and client port 8000.
+- Runtime: engine logs confirm successful Mooncake transfer. DNS resolution alone doesn't establish that.
 
-After scaling, send requests and confirm new instances actually receive traffic. A larger desired replica count in RBG is not, by itself, evidence that the Router knows about the new backends.
+After scaling, send requests and confirm that the added instances receive traffic. A larger desired replica count in RBG doesn't, by itself, prove that the Router includes the new backends.
 
-Finally, test recovery before relying on it. In the Mooncake setup used by this example, a Decode restart requires restarting Prefill to clear stale mappings. Cross-role recovery must be planned and verified for the engine version you deploy; RBG's initial dependencies and instance-local recovery do not perform that coordination automatically.
+Finally, test recovery before relying on it. In the Mooncake setup used by this example, a Decode restart requires restarting Prefill to clear stale mappings. Plan and verify cross-role recovery for the engine version that you deploy. RBG's initial dependencies and instance-local recovery don't perform that coordination automatically.
 
-References: [deployment practice](https://github.com/sgl-project/rbg/blob/main/doc/best-practice/en/01-deploy-inference-service.md), [RoleTemplate practice](https://github.com/sgl-project/rbg/blob/main/doc/best-practice/en/02-using-role-templates.md), [role dependencies](/docs/features/role-dependencies).
+For more information, see [deployment practice](https://github.com/sgl-project/rbg/blob/main/doc/best-practice/en/01-deploy-inference-service.md), [RoleTemplate practice](https://github.com/sgl-project/rbg/blob/main/doc/best-practice/en/02-using-role-templates.md), and [role dependencies](/docs/features/role-dependencies).

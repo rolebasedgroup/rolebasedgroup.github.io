@@ -1,14 +1,14 @@
 ---
-title: "Canary Image Release"
+title: "Canary image release"
 ---
 
 import BestPracticeDiagram from '@site/src/components/BestPracticeDiagram';
 
 ## Introduction
 
-Continue with a healthy [single-node service](./standalone.md), ideally after [the in-place update strategy](./inplace-update.md) is configured. Each `inference` instance still serves DeepSeek V4.1 Flash with four GPUs, TP4, and HTTP 8999.
+Continue with a healthy [single-node service](./standalone.md). To test an in-place canary, first configure [the in-place update strategy](./inplace-update.md). Each `inference` instance still serves DeepSeek V4.1 Flash with four GPUs, TP4, and HTTP 8999.
 
-This chapter is about releasing a new image. The team does not want every instance to switch at once: one instance is updated first, compared with the old version, and only then is the change expanded. Rollout `partition` provides that scope; traffic isolation is a separate concern and is configured outside the partition.
+To avoid switching every instance to a new image at once, update one instance first, compare it with the old version, and expand the change after validation. Rollout `partition` scopes the update. Configure traffic isolation separately.
 
 Reserve 12 GPUs in total (eight more than the one-instance baseline), CPU and node memory, and a model PVC that supports three simultaneous read-only mounts. Use a test namespace with `kubectl` and `jq`.
 
@@ -70,13 +70,13 @@ Figure: Green cells labelled Eligible may update; Retain cells keep their config
 
 ## Validate and expand
 
-First compare revisions, Pod images, and readiness: instances 0 and 1 should retain the old image while instance 2 uses the new one. Then forward directly to the canary, keeping this terminal open:
+First compare revisions, Pod images, and readiness. Verify that instances 0 and 1 retain the old image while instance 2 uses the new one. Then forward directly to the canary and keep this terminal open:
 
 ```bash
 kubectl port-forward pod/single-engine-inference-2 19002:8999
 ```
 
-In another terminal:
+In another terminal, check the canary health endpoint and send an inference request:
 
 ```bash
 curl -fsS http://127.0.0.1:19002/health
@@ -85,7 +85,7 @@ curl -fsS http://127.0.0.1:19002/v1/chat/completions \
   -d '{"model":"deepseek-v4.1-flash","messages":[{"role":"user","content":"Describe Kubernetes in one sentence."}],"max_tokens":256,"temperature":0}'
 ```
 
-Send the same request directly to instance 0 on another local port and compare answers, errors, first-token latency, and output-token intervals. Keep in mind that the normal Service can route to any ready replica, including the canary; it does not isolate production traffic or set a percentage. Use only test traffic here, or configure an independent traffic selector before running production canaries.
+Send the same request directly to instance 0 on another local port and compare answers, errors, first-token latency, and output-token intervals. The normal Service can route to any ready replica, including the canary; it doesn't isolate production traffic or set a percentage. Use only test traffic here, or configure an independent traffic selector before running production canaries.
 
 After acceptance, expand one step at a time:
 
@@ -95,6 +95,6 @@ kubectl patch rbg single-engine --type=json -p='[{"op":"test",path:"/spec/roles/
 
 Verify instance 1's new image and requests before changing the partition to zero for instance 0. If any check fails, retain the current partition and follow [pause and rollback](./rollback.md).
 
-For cleanup, return to one healthy instance only after stopping test load and draining the others. If all three instances are retained, update `single-engine.yaml` with the accepted image, replicas, and strategy. Keep `single-before-canary.json` for the next chapter.
+For cleanup, return to one healthy instance only after stopping test load and draining the others. If you retain all three instances, update `single-engine.yaml` with the accepted image, replicas, and strategy. Keep `single-before-canary.json` for the next chapter.
 
-References: [rolling update practice](https://github.com/sgl-project/rbg/blob/main/doc/best-practice/en/03-configuring-rolling-updates.md), [update strategies](/docs/features/update-strategy), [release pause and rollback](./rollback.md).
+For more information, see [rolling update practice](https://github.com/sgl-project/rbg/blob/main/doc/best-practice/en/03-configuring-rolling-updates.md), [update strategies](/docs/features/update-strategy), and [release pause and rollback](./rollback.md).

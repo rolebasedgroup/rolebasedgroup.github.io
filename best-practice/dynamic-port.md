@@ -1,14 +1,14 @@
 ---
-title: "Dynamic Ports and Component Discovery"
+title: "Dynamic ports and component discovery"
 ---
 
 ## Introduction
 
-The problem starts with `hostNetwork: true`. Such Pods share a node's network namespace, so if every instance listens on a fixed port, two members placed on one node can collide and one will fail to start. RBG's answer is a port allocator: it reserves a value from a configured range and injects it as an environment variable.
+With `hostNetwork: true`, Pods share a node's network namespace. If every instance listens on a fixed port, two members placed on one node can collide and one can fail to start. RBG provides a port allocator that reserves a value from a configured range and injects it as an environment variable.
 
 The allocator only supplies the value. The application must read that variable and use it in its own launch arguments; RBG does not rewrite engine configuration. This chapter therefore covers both sides: reserving the range, and changing the command to consume the injected variable.
 
-Helm values excerpt; upgrade using the release's full configuration:
+The following excerpt shows the Helm values. Upgrade with the release's full configuration:
 
 ```yaml
 controller:
@@ -20,9 +20,9 @@ controller:
       portRange: 1000
 ```
 
-The example range is 20000–20999. Before enabling it, coordinate with platform administrators so the range does not overlap node processes, NodePorts, other workloads, or firewall restrictions. Later, watch for exhaustion and random collisions through events, Pending Pods, and scheduling results.
+The example range is 20000-20999. Before enabling it, coordinate with platform administrators so that the range doesn't overlap node processes, NodePorts, other workloads, or firewall restrictions. After deployment, monitor events, Pending Pods, and scheduling results for exhaustion and random collisions.
 
-Shared Pod template `spec` excerpt:
+The following excerpt shows the shared Pod template `spec`:
 
 ```yaml
 hostNetwork: true
@@ -31,7 +31,7 @@ dnsPolicy: ClusterFirstWithHostNet
 
 ## Leader allocation and Worker reference
 
-In a Leader/Worker instance, the natural design is for the Leader to request the port and Workers to reference the Leader's value, so all members agree without a fixed number. Place this under `leaderWorkerPattern`, retaining size, shared template, and existing patches:
+In a Leader/Worker instance, configure the Leader to request the port and Workers to reference the Leader's value so that all members use the same dynamic port. Add the following excerpts to `leaderWorkerPattern`, retaining size, shared template, and existing patches:
 
 ```yaml
 leaderTemplatePatch:
@@ -46,7 +46,7 @@ workerTemplatePatch:
         {"references":[{"env":"DIST_INIT_PORT","from":"inference.leader.dist-init"}]}
 ```
 
-Then replace fixed port 29500 in every member's initialization arguments:
+Replace fixed port 29500 in every member's initialization arguments:
 
 ```yaml
 args:
@@ -58,7 +58,7 @@ Combine this excerpt with the complete model, parallelism, and membership argume
 
 `allocations.name` identifies a logical port and `env` names its variable. `PodScoped` allocates independently per Pod; `RoleScoped` shares one value for the role's component. Independent listeners on the same node need PodScoped ports.
 
-The reference format looks broad but is deliberately narrow. `references.from` has the format `role.component.port`, but lookup is restricted to the current RoleInstance and ignores the role segment; it cannot reference another role. Lookup first checks the target component's first Pod's PodScoped port, then its RoleScoped port. Workers here receive their own instance's Leader initialization port, which is exactly what a distributed initialization group needs.
+Although `references.from` uses the `role.component.port` format, lookup only searches the current RoleInstance and ignores the role segment. It can't reference another role. Lookup first checks the target component's first Pod's PodScoped port, then its RoleScoped port. Workers here receive their own instance's Leader initialization port, which is exactly what a distributed initialization group needs.
 
 For scheduling, the allocator declares `containerPort` on the allocating Pod's first container and a matching `hostPort` under hostNetwork. Keep the engine as the first container and inspect the rendered Pods. Even then, an undeclared node process can occupy a port, so reread the allocated values after member replacement.
 
@@ -91,6 +91,6 @@ kubectl get roleinstance multi-engine-inference-0 -o yaml
 kubectl get events --sort-by=.lastTimestamp
 ```
 
-Check that the members report matching initialization endpoints, that the Leader actually listens on the allocated value, and that declared and injected ports agree. Then test the harder cases: multiple instances sharing nodes and member replacement. Finally, remember the boundary of this feature—a dynamic initialization port does not fix collisions on other fixed engine ports such as HTTP; plan those separately.
+Check that the members report matching initialization endpoints, that the Leader listens on the allocated value, and that declared and injected ports agree. Also test multiple instances that share nodes and member replacement. A dynamic initialization port doesn't fix collisions on other fixed engine ports such as HTTP; plan those ports separately.
 
-References: [ports and discovery practice](https://github.com/sgl-project/rbg/blob/main/doc/best-practice/en/05-port-allocation-and-service-discovery.md), [custom components](/docs/features/patterns), [variables](/docs/reference/variables).
+For more information, see [ports and discovery practice](https://github.com/sgl-project/rbg/blob/main/doc/best-practice/en/05-port-allocation-and-service-discovery.md), [custom components](/docs/features/patterns), and [variables](/docs/reference/variables).

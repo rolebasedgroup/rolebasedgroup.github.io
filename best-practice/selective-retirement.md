@@ -1,5 +1,5 @@
 ---
-title: "Selective Instance Retirement"
+title: "Selective instance retirement"
 ---
 
 import BestPracticeDiagram from '@site/src/components/BestPracticeDiagram';
@@ -8,7 +8,7 @@ import BestPracticeDiagram from '@site/src/components/BestPracticeDiagram';
 
 Continue with a healthy [single-node service](./standalone.md), optionally retaining [in-place strategy](./inplace-update.md) and [runtime injection](./runtime-hooks.md). Each `inference` instance still serves DeepSeek V4.1 Flash with four GPUs, TP4, and HTTP 8999.
 
-This chapter addresses an operational incident, not a release. When a specific instance or its node behaves abnormally, the default scale-down order does not necessarily select that instance. Selective retirement lets the team name the ordinal to remove, wait for it to finish draining, and control which identity is skipped when capacity is later restored.
+When an instance or its node behaves abnormally during an operational incident, the default scale-down order doesn't necessarily select that instance. Selective retirement lets you specify the ordinal to remove, wait for it to finish draining, and control which identity is skipped when you restore capacity.
 
 Reserve 12 GPUs in total (eight more than the one-instance baseline), CPU and node memory, and a model PVC that supports three simultaneous read-only mounts. Do not proceed until two surviving instances can carry the test load. If lifecycle hooks are enabled, confirm that their independent handler is working. Use a test namespace with `kubectl` and `jq`.
 
@@ -33,7 +33,7 @@ Repeat the [8999 request](./standalone.md) and record a healthy baseline.
 
 ## Retire a chosen identity
 
-To retire instance 1, set the replica count to two and exclude ordinal 1 in the same edit; changing them one after the other would first remove a different, unspecified member. This role excerpt shows only the changes; retain all other annotations, runtime references, and engine settings:
+To retire instance 1, set the replica count to two and exclude ordinal 1 in the same edit. If you change them separately, the first edit can remove a different, unspecified member. This role excerpt shows only the changes; retain all other annotations, runtime references, and engine settings:
 
 ```yaml
 name: inference
@@ -49,7 +49,7 @@ The two fields answer different questions. `replicas` determines how many instan
 
 <BestPracticeDiagram kind="retire" />
 
-Figure: The three outer boxes show the initial state, selected scale-down, and subsequent scale-up; arrows connect stages. Each stage shows the replica count and exclusions above, with the RoleInstanceSet (RIS) configuration below. Numbers are instance identities, not positions in a dense array. After target commitment, confirm instance 1 has exited, requests have drained, and devices have been released before scaling up.
+Figure: The three outer boxes show the initial state, selected scale-down, and subsequent scale-up; arrows connect stages. Each stage shows its replica count and exclusions, together with the RoleInstanceSet (RIS) configuration. Numbers are instance identities, not positions in a dense array. After target commitment, confirm that instance 1 has exited, requests have drained, and devices have been released before scaling up.
 
 ## Wait for commitment before restoring capacity
 
@@ -67,11 +67,11 @@ kubectl get roleinstance -l 'rbg.workloads.x-k8s.io/group-name=single-engine,rbg
 
 When the child RoleInstanceSet shows `spec.replicas: 2` and `rbg.workloads.x-k8s.io/committed-skip-ordinals: "1"`, the controller has committed the target membership. That is not the same as completed retirement. Wait for instance 1 and its Pod to disappear, verify drain and device release, and compare the surviving Pod UIDs with `single-before-retire.json`.
 
-If the removed instance was unhealthy because of its node, this is also the point to confirm that the node is repaired or cordoned before new capacity is allowed there. Removing the instance does not repair the node or prevent the scheduler from using it again.
+If node problems caused the instance failure, repair or cordon the node before allowing new capacity there. Removing the instance doesn't repair the node or prevent the scheduler from using it again.
 
 ## Return to dense membership
 
-For the later release exercises, restore a dense three-instance set. First remove the exclusion, which stops future exclusion-based selection:
+Before the release exercises, restore a dense three-instance set. First remove the exclusion, which stops future exclusion-based selection:
 
 ```bash
 kubectl patch rbg single-engine --type=json -p='[
@@ -85,4 +85,4 @@ Removing the input exclusion does not make existing sparse membership dense. Fol
 
 For cleanup, return to one healthy instance only after stopping test load and draining the others. Use [deletion hooks](./runtime-hooks.md) for traffic removal, drain, data migration, and volume cleanup.
 
-References: [Stateful selective scale-down](/docs/features/selective-scale-down), [runtime integration](./runtime-hooks.md), [single-instance deployment](./standalone.md).
+For more information, see [Stateful selective scale-down](/docs/features/selective-scale-down), [runtime integration](./runtime-hooks.md), and [single-instance deployment](./standalone.md).

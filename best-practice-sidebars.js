@@ -4,13 +4,13 @@ const sidebars = {
     'index',
     {
       type: 'category',
-      label: 'Workload Organization',
+      label: 'Workload organization',
       collapsed: false,
       items: ['standalone', 'multi-node', 'pd-discovery'],
     },
     {
       type: 'category',
-      label: 'Operations and Recovery',
+      label: 'Operations and recovery',
       collapsed: false,
       items: [
         'coordination',
@@ -24,7 +24,7 @@ const sidebars = {
     },
     {
       type: 'category',
-      label: 'Startup and Capacity',
+      label: 'Startup and capacity',
       collapsed: false,
       items: ['warmup', 'dynamic-port', 'scaling', 'mooncake'],
     },

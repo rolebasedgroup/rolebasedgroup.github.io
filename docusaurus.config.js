@@ -151,7 +151,7 @@ const config = {
             docsPluginId: "best-practice",
             sidebarId: "bestPracticeSidebar",
             position: "left",
-            label: "Best Practice",
+            label: "Best practices",
           },
           {
             to: "/blog",

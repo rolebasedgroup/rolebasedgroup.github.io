@@ -4,18 +4,18 @@ title: "多机实例部署"
 
 import BestPracticeDiagram from '@site/src/components/BestPracticeDiagram';
 
-## 副本扩容与实例扩展
+## 副本数量与实例规模
 
-总会有一个阶段，模型在单机内存里放不下了。这个时候增加 `replicas` 并没有帮助：每个副本仍然是一个单 Pod 引擎，仍然超过单节点容量。真正需要变大的是实例本身，让它的计算跨多个 Pod。
+当模型无法装入单机内存时，增加 `replicas` 没有帮助，因为每个副本仍是超过单节点容量的单 Pod 引擎。此时需要扩大实例，让计算跨多个 Pod。
 
-这正是 `leaderWorkerPattern` 表达的事情。在一个实例内部，RBG 会创建一个 Leader Pod 和若干 Worker Pod，引擎把它们视作同一个分布式执行组。于是两个字段开始描述不同的维度：
+`leaderWorkerPattern` 定义这种实例结构。RBG 在一个实例内创建一个 Leader Pod 和若干 Worker Pod，引擎把它们视作同一个分布式执行组。两个字段描述不同的维度：
 
 - `replicas` 仍然数的是完整实例数；
 - `leaderWorkerPattern.size` 数的是一个实例内部的 Pod 总数，包含 Leader。
 
-本例设置 `replicas: 1`、`size: 2`，所以得到的是一个实例，由一个 Leader Pod 和一个 Worker Pod 组成。每个 Pod 使用 8 张 GPU，这个实例合计需要 16 张。如果你改成 `replicas: 2`，Kubernetes 会复制整套两 Pod 引擎，总共需要 32 张 GPU。
+本例设置 `replicas: 1`、`size: 2`，创建一个包含一个 Leader Pod 和一个 Worker Pod 的实例。每个 Pod 使用 8 张 GPU，实例合计需要 16 张。如果改成 `replicas: 2`，Kubernetes 复制整套两 Pod 引擎，总共需要 32 张 GPU。
 
-将下方完整 RBG 保存为 `multi-engine.yaml`。它把两个成员放到两台八卡节点上，申请 `nvidia.com/gpu` 资源，并以 `--tp-size=16` 运行。验证通过后请保留这个部署：[故障恢复演练](./recovery.md)会继续使用它。
+将完整 RBG 清单保存为 `multi-engine.yaml`。它把两个成员放到两台八卡节点上，申请 `nvidia.com/gpu` 资源，并以 `--tp-size=16` 运行。验证后保留这个部署，供[故障恢复演练](./recovery.md)使用。
 
 <BestPracticeDiagram kind="multinode" />
 
@@ -24,11 +24,11 @@ import BestPracticeDiagram from '@site/src/components/BestPracticeDiagram';
 应用之前，先把引擎需要的输入准备好：
 
 - 示例模型目录为 `/mnt/local/qwen3.8-2.4t-a95b`，两台节点上要有内容一致、可读且引擎能加载的权重。
-- 将 `SGLANG_GPU_IMAGE` 替换为支持该模型、权重精度和 GPU 型号的 SGLang 镜像。16 卡拓扑本身不能证明模型已适配，请在第一次部署前验证这组组合。
+- 将 `SGLANG_GPU_IMAGE` 替换为支持该模型、权重精度和 GPU 型号的 SGLang 镜像。16 卡拓扑本身不能证明模型已适配，在第一次部署前验证该组合。
 - 确认 GPU 显存同时覆盖权重和运行时分配。
 - 放通 Pod 之间的初始化端口 29500 以及引擎其他通信端口。
 
-示例还给每个 Pod 配了 64Gi 内存型共享内存卷，并给 Leader 加了健康探针。这些只是起步预算：请按实测启动时间和内存使用调整，而不是照抄本文。
+示例还为每个 Pod 配置 64 GiB 内存型共享内存卷，并为 Leader 添加健康探针。这些只是起步预算，根据实测启动时间和内存使用调整，不要照抄示例值。
 
 ```yaml
 apiVersion: workloads.x-k8s.io/v1alpha2
@@ -111,15 +111,15 @@ spec:
 | `RBG_LWP_WORKER_INDEX` | Leader 为 `0`，Worker 为 `1`，传给 `--node-rank` |
 | `RBG_LWP_LEADER_ADDRESS` | 同一实例的 Leader 地址，拼接初始化端口 |
 
-两个成员故意使用同一份 `sh -c` 脚本。RBG 会注入上表中的变量，Shell 在启动时展开 `${RBG_LWP_GROUP_SIZE}`、`${RBG_LWP_WORKER_INDEX}` 和 `${RBG_LWP_LEADER_ADDRESS}`。因此同一份清单可以同时产出 Leader 和 Worker，不需要写两份 Pod 模板。直接使用 `command`、`args` 时，也可以采用 Kubernetes 的 `$(VAR)` 展开；本例选择 Shell 展开，是因为脚本里还要拼接 Leader 地址和端口。
+两个成员故意使用同一份 `sh -c` 脚本。RBG 注入表中的变量，Shell 在启动时展开 `${RBG_LWP_GROUP_SIZE}`、`${RBG_LWP_WORKER_INDEX}` 和 `${RBG_LWP_LEADER_ADDRESS}`。因此同一份清单可以同时产出 Leader 和 Worker，不需要写两份 Pod 模板。直接使用 `command`、`args` 时，也可以采用 Kubernetes 的 `$(VAR)` 展开；本例选择 Shell 展开，是因为脚本里还要拼接 Leader 地址和端口。
 
-检查引擎参数时，请把两个尺度分开：`--tp-size=16` 对应实例内的 16 张 GPU，`--nnodes=2` 对应的是两个 Pod 成员。如果使用张量加流水线的混合并行或其他方案，参数与成员的对应关系要遵循引擎自己的规则。
+检查引擎参数时，把两个尺度分开：`--tp-size=16` 对应实例内的 16 张 GPU，`--nnodes=2` 对应的是两个 Pod 成员。如果使用张量加流水线的混合并行或其他方案，参数与成员的对应关系要遵循引擎自己的规则。
 
-还有一个容易忽略的点：每个 Pod 申请 8 张 GPU，并不会自动把两个 Pod 放到不同机器上。如果两个成员落在同一台节点上，实例就拿不到你规划的资源。请像清单里那样用反亲和明确表达部署位置；在意互联位置时，再改用拓扑约束。
+每个 Pod 申请 8 张 GPU，并不会让两个 Pod 自动分布到不同机器。如果两个成员落在同一节点，实例就无法获得规划的资源。使用清单中的反亲和明确部署位置；需要控制互联位置时，使用拓扑约束。
 
 ## 请求路径与调度
 
-虽然 Worker 同样承担计算，客户端请求只由 Leader 应答。`LeaderOnly` 让角色共享 Service 只选择 Leader，普通请求 Service 也应遵循同样的规则。原生 RoleInstanceSet 后端默认只为 Leader 提供共享服务 DNS 身份，所以不能假设发现 ConfigMap 里列出的每条 Worker 地址都作为服务端点可解析。把 `sharedServiceSelection` 改成 `All` 会同时改变服务选择和 Pod DNS 配置，并可能触发替换，请把它当作一次有意识的变更来评估。
+虽然 Worker 同样承担计算，客户端请求只由 Leader 应答。`LeaderOnly` 让角色共享 Service 只选择 Leader，普通请求 Service 也使用相同规则。原生 RoleInstanceSet 后端默认只为 Leader 提供共享服务 DNS 身份，所以不能假设发现 ConfigMap 里列出的每条 Worker 地址都作为服务端点可解析。把 `sharedServiceSelection` 改成 `All` 会同时改变服务选择和 Pod DNS 配置，并可能触发替换，将其作为独立的配置变更进行评估。
 
 另外两个调度选择取决于集群情况。如果实例需要一次性拿到全部资源，使用[Gang 调度](/zh-CN/docs/features/gang-scheduling)；如果成员必须留在同一个互联域内，使用[独占拓扑](/zh-CN/docs/features/exclusive-topology)。RBG 本身不配置引擎通信协议：初始化端口、网络路由和 RDMA 设备仍需要跨节点保持一致。
 
@@ -151,7 +151,7 @@ kubectl wait --for=condition=Ready pod/multi-engine-inference-0-0 pod/multi-engi
 kubectl port-forward pod/multi-engine-inference-0-0 8000:8000
 ```
 
-另一个终端发送请求：
+在另一个终端检查健康状态并发送推理请求：
 
 ```bash
 curl -fsS http://127.0.0.1:8000/health
@@ -160,6 +160,6 @@ curl -fsS http://127.0.0.1:8000/v1/chat/completions \
   -d '{"model":"qwen3.8-2.4t-a95b","messages":[{"role":"user","content":"Describe Kubernetes in one sentence."}],"max_tokens":256,"temperature":0}'
 ```
 
-扩容前还有一个规划提醒：清单里的硬性反亲和会分开该角色的所有 Pod，包括不同实例的 Pod。因此两个实例需要四台满足条件的八卡节点。请保留这份部署清单，供后续故障恢复演练使用。
+清单中的硬性反亲和会分开该角色的所有 Pod，包括不同实例的 Pod，因此两个实例需要四台满足条件的八卡节点。保留这份部署清单，供故障恢复演练使用。
 
-延伸阅读：[多机 SGLang](/zh-CN/docs/examples/multi-nodes/sglang-multi)、[多机 vLLM](/zh-CN/docs/examples/multi-nodes/vllm-multi)。
+更多信息见[多机 SGLang](/zh-CN/docs/examples/multi-nodes/sglang-multi)、[多机 vLLM](/zh-CN/docs/examples/multi-nodes/vllm-multi)。

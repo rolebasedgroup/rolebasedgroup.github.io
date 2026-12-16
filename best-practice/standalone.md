@@ -1,35 +1,35 @@
 ---
-title: "Single-Instance Deployment"
+title: "Single-instance deployment"
 ---
 
 import BestPracticeDiagram from '@site/src/components/BestPracticeDiagram';
 
 ## Introduction
 
-This page walks through the smallest useful deployment: one SGLang engine serving DeepSeek V4.1 Flash from a single node. The engine occupies one Pod, and that Pod asks Kubernetes for four GPUs because the model runs with tensor parallelism (TP) of four.
+This example deploys one SGLang engine that serves DeepSeek V4.1 Flash from a single node. The engine runs in one Pod and requests four GPUs from Kubernetes because the model uses tensor parallelism (TP) of four.
 
-It is worth pausing on the word **instance** before you edit the manifest. In RBG, an instance means a complete, self-contained engine—not a GPU, and not a container. In this example, one instance contains exactly one Pod. Later, if you change `replicas` from 1 to 2, Kubernetes does not give the existing engine more GPUs. It starts a second, independent engine with its own four GPUs. That distinction explains most of the resource math in this chapter and the multi-node chapters that follow.
+In RBG, an *instance* is a complete, self-contained engine, not a GPU or container. In this example, each instance contains one Pod. If you change `replicas` from 1 to 2, Kubernetes starts a second, independent engine with its own four GPUs instead of adding GPUs to the existing engine. Use this distinction when calculating resources for single-instance and multi-node deployments.
 
 ## Prerequisites
 
-Nothing in the manifest will create GPUs, weights, or a working engine image, so prepare those first:
+The manifest doesn't create GPUs, weights, or a working engine image. Prepare the following prerequisites:
 
 - Follow [installation](/docs/install) and confirm the RBG controller is running.
 - Use a node with at least four available NVIDIA GPUs and the GPU device plugin.
-- Create a PersistentVolumeClaim (PVC) named `model-demo-fluid` in the workload namespace. After it is mounted, the weights should appear at `/mnt/readonly/deepseek-ai-deepseek-v4.1-flash/main`.
+- Create a PersistentVolumeClaim (PVC) named `model-demo-fluid` in the workload namespace. After you mount the PVC, verify that the weights are available at `/mnt/readonly/deepseek-ai-deepseek-v4.1-flash/main`.
 - Choose a GPU SGLang image that supports DeepSeek V4.1 Flash and the weight precision you plan to serve.
 
 `SGLANG_GPU_IMAGE` in the manifest is a placeholder, not an image reference Kubernetes can pull. If your prepared model PVC has a different name, change `claimName` too.
 
-Also check capacity before the first apply. The node needs enough GPU memory for both the weights and the runtime allocations SGLang makes during serving, plus CPU and node memory for the engine itself. A Pod that starts and then dies during model loading is usually a capacity or compatibility problem, not an RBG problem, so verifying these inputs first saves a confusing debugging session later.
+Check capacity before you apply the manifest. The node needs enough GPU memory for both the weights and the runtime allocations that SGLang makes during serving, plus CPU and node memory for the engine itself. If a Pod starts and then exits during model loading, check capacity and compatibility before changing RBG fields.
 
 ## Role, Pod, and request entry point
 
-The manifest has three jobs, and it helps to keep them separate while reading it:
+The manifest separates the following responsibilities:
 
-1. The `RoleBasedGroup` describes the `inference` role: which Pod template instances use, how many instances exist, and which ports the role owns.
-2. The Pod template describes one engine: its image, launch arguments, GPUs, health checks, and model storage.
-3. The normal Kubernetes `Service` gives clients a stable address on port 8999. RBG also creates a Headless Service for internal discovery, so client traffic and internal discovery do not share one Service.
+- The `RoleBasedGroup` describes the `inference` role: which Pod template instances use, how many instances exist, and which ports the role owns.
+- The Pod template describes one engine: its image, launch arguments, GPUs, health checks, and model storage.
+- The normal Kubernetes `Service` gives clients a stable address on port 8999. RBG also creates a Headless Service for internal discovery, so client traffic and internal discovery don't share one Service.
 
 <BestPracticeDiagram kind="standalone" />
 
@@ -122,19 +122,19 @@ If you later set `replicas: 2`, two engines each need four GPUs, for eight in to
 
 ### Startup and readiness
 
-SGLang can spend several minutes reading weights and initializing its four-GPU execution group. The startup probe polls `/health` every 10 seconds and allows about 30 minutes in total, which is an example budget rather than a recommendation—measure your own startup time and add a safety margin.
+SGLang can spend several minutes reading weights and initializing its four-GPU execution group. The startup probe polls `/health` every 10 seconds and provides about 30 minutes in total. This example budget isn't a recommendation; measure your own startup time and add a safety margin.
 
-The readiness probe also calls `/health`, but it answers a different question. A Pod showing `Running` only means the engine process started; until the readiness probe succeeds, the normal Service will not route client traffic to it. This is why a Pod can be green in `kubectl get pods` while the Service still appears to have no endpoints.
+The readiness probe also calls `/health`, but it answers a different question. A Pod showing `Running` only means that the engine process started. Until the readiness probe succeeds, the normal Service doesn't route client traffic to the Pod. As a result, a Pod can be green in `kubectl get pods` while the Service has no endpoints.
 
 ### Storage and trust boundary
 
-The model volume is mounted read-only. `/dev/shm` is memory-backed with a 64Gi limit; include that limit when planning node memory, and adjust it to what your engine actually needs. `--trust-remote-code` allows code shipped with the model to run in the engine, so use this only with weights and model code from a source you trust.
+The manifest mounts the model volume read-only and uses a 64 GiB memory-backed `/dev/shm` volume. Include that limit when planning node memory, and adjust it to what your engine needs. `--trust-remote-code` lets code shipped with the model run in the engine, so use it only with weights and model code from a source that you trust.
 
 ## Instance identity
 
-By default, RBG uses Stateful mode, so instances keep stable names such as `single-engine-inference-0`. Stable ordinals make it easy to inspect one engine, drain it, or replace it deliberately. Stateless mode instead treats instances as interchangeable and does not preserve numeric identity.
+By default, RBG uses Stateful mode, so instances keep stable names such as `single-engine-inference-0`. Stable ordinals let you inspect one engine, drain it, or replace it deliberately. Stateless mode instead treats instances as interchangeable and does not preserve numeric identity.
 
-For a first deployment, keep the default. Identity affects how later operational chapters address instances, and switching it is a deployment-design change rather than an everyday scaling adjustment. The role-level setting looks like this:
+For a first deployment, keep the default. Identity affects how the operational chapters address instances, and switching it is a deployment-design change rather than an everyday scaling adjustment. The following snippet shows the role-level setting:
 
 ```yaml
 annotations:
@@ -145,7 +145,7 @@ Stable identity refers to names and replacement order, not application data. Mod
 
 ## Validation
 
-Save the complete manifest as `single-engine.yaml` and apply it in a test namespace. The commands below inspect the object hierarchy from the top down, then look inside the actual engine:
+Save the complete manifest as `single-engine.yaml` and apply it in a test namespace. Inspect the object hierarchy and the engine:
 
 ```bash
 kubectl apply -f single-engine.yaml
@@ -157,7 +157,7 @@ kubectl logs single-engine-inference-0 -c engine --tail=100
 kubectl port-forward service/single-engine 8999:8999
 ```
 
-Keep `port-forward` running, open a second terminal, and check health and serving using the model name configured by `--served-model-name`:
+Keep `port-forward` running. In a second terminal, check health and serving with the model name configured by `--served-model-name`:
 
 ```bash
 curl -fsS http://127.0.0.1:8999/health
@@ -166,7 +166,7 @@ curl -fsS http://127.0.0.1:8999/v1/chat/completions \
   -d '{"model":"deepseek-v4.1-flash","messages":[{"role":"user","content":"Describe Kubernetes in one sentence."}],"max_tokens":256,"temperature":0}'
 ```
 
-Confirm that the Pod really received four GPUs and that the engine initialized TP4 in its logs. If the Service has no ready endpoints, do not start by editing RBG fields; work through the engine first:
+Confirm that the Pod received four GPUs and that the engine initialized TP4 in its logs. If the Service has no ready endpoints, troubleshoot the engine before editing RBG fields:
 
 1. Read `kubectl logs single-engine-inference-0 -c engine` for weight-loading, model, or GPU errors.
 2. Confirm the image supports this model, the chosen precision, and four-GPU execution.
@@ -174,4 +174,4 @@ Confirm that the Pod really received four GPUs and that the engine initialized T
 4. Confirm GPU and memory allocation on the chosen node.
 5. Verify the Service selector matches the RBG group and role labels.
 
-Further reading: [instances](/docs/features/instance), [single-node SGLang](/docs/examples/single-node/sglang-single), [single-node vLLM](/docs/examples/single-node/vllm-single).
+For more information, see [instances](/docs/features/instance), [single-node SGLang](/docs/examples/single-node/sglang-single), and [single-node vLLM](/docs/examples/single-node/vllm-single).
